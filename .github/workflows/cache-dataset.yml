@@ -28,7 +28,7 @@ jobs:
         id: dataset-cache-restore
         with:
           path: dataset/
-          key: market-cb2-v1
+          key: market-cb2-v3
 
       # ── 2. Download + filter on cache miss or force ──
       - name: Download and filter dataset
