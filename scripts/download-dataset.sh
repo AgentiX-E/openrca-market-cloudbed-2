@@ -1,47 +1,59 @@
 #!/usr/bin/env bash
-# No set -e — we want explicit error handling
+# Download ONLY this shard's OpenRCA telemetry dates from the pinned Hugging Face
+# mirror of the official dataset (cdreetz/OpenRCA, revision 7a29a7c3600cc07b7760a6c5097d36ac8573f039).
+#
+# The Google Drive folder is rate-limited ("Too many users have viewed or
+# downloaded this file recently") and gdown would fetch the whole 68.7 GB archive
+# before filtering. Filtering through allow_patterns fetches only the date
+# directories this shard owns and fails hard if any expected date is absent.
+set -euo pipefail
 
 echo "=========================================="
-echo "OpenRCA Dataset Download — Market/cloudbed-2"
+echo "OpenRCA Dataset Download — AgentiX-E/openrca-market-cloudbed-2"
 echo "=========================================="
+df -h . | tail -1 || true
 
-echo "→ Free disk before: $(df -h . | tail -1 | awk '{print $4}')"
-echo "→ Python: $(python3 --version)"
-echo "→ Installing gdown..."
+python3 -m pip install --quiet huggingface_hub
 
-python3 -m pip install --quiet gdown 2>&1
-echo "→ gdown installed: $(gdown --version 2>&1)"
+BASE="Market/cloudbed-2/telemetry"
+REV="7a29a7c3600cc07b7760a6c5097d36ac8573f039"
+DATES=("2022_03_20" "2022_03_21")
 
-echo ""
-echo "→ Starting download from Google Drive folder: 1wGiEnu4OkWrjPxfx5ZTROnU37-5UDoPM"
-echo "→ Output: dataset/"
+python3 - "$BASE" "$REV" "${DATES[@]}" <<'PY'
+import os, shutil, sys
+from huggingface_hub import snapshot_download
 
-gdown --folder "1wGiEnu4OkWrjPxfx5ZTROnU37-5UDoPM" -O dataset/ --continue 2>&1
-GEXIT=$?
+base, rev = sys.argv[1], sys.argv[2]
+dates = sys.argv[3:]
+patterns = [f"{base}/{d}/**" for d in dates]
+print(f"Downloading {len(dates)} date slice(s) of {base} at revision {rev}...")
+snapshot_download(
+    repo_id="cdreetz/OpenRCA",
+    repo_type="dataset",
+    revision=rev,
+    local_dir="dataset_hf",
+    allow_patterns=patterns,
+    token=os.environ.get("HF_TOKEN") or None,
+)
+for d in dates:
+    src = os.path.join("dataset_hf", base, d)
+    dst = os.path.join("dataset", base, d)
+    if not os.path.isdir(src):
+        sys.exit(f"FATAL: missing downloaded date {d} at {src}")
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if os.path.exists(dst):
+        shutil.rmtree(dst)
+    shutil.move(src, dst)
+PY
 
-echo ""
-echo "→ gdown exit code: $GEXIT"
-echo "→ Free disk after: $(df -h . | tail -1 | awk '{print $4}')"
+for d in "${DATES[@]}"; do
+  if [ ! -d "dataset/$BASE/$d" ] || [ -z "$(ls -A "dataset/$BASE/$d")" ]; then
+    echo "FATAL: dataset/$BASE/$d missing or empty"
+    exit 1
+  fi
+done
 
-if [ $GEXIT -ne 0 ]; then
-    echo "→ Checking if dataset/ was created anyway..."
-    ls dataset/ 2>/dev/null || echo "  (no dataset/ directory)"
-    if [ -d dataset/ ]; then
-        echo "→ Dataset directory exists despite gdown error — proceeding"
-    else
-        echo "→ FATAL: gdown failed and no data was downloaded"
-        exit 1
-    fi
-fi
-
-echo ""
-echo "→ Running date filter..."
-python3 scripts/filter-dates.py 2>&1
-FEXIT=$?
-echo "→ filter exit code: $FEXIT"
-
-echo ""
+rm -rf dataset_hf
 echo "→ Final dataset:"
-du -sh dataset/ 2>/dev/null || echo "  (empty)"
-echo ""
-echo "✅ Done — Market/cloudbed-2"
+du -sh dataset/
+echo "✅ Done — AgentiX-E/openrca-market-cloudbed-2"
