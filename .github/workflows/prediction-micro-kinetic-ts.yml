@@ -6,7 +6,7 @@ on:
     - cron: '0 8 * * 1'  # Weekly on Monday
 
 permissions:
-  contents: read
+  contents: write
   actions: write
 
 jobs:
@@ -86,3 +86,24 @@ jobs:
           name: predictions-micro-kinetic-ts-market-cb2
           path: results/*.csv
           retention-days: 90
+
+      # ── 9. Publish predictions on the public `predictions` branch ──
+      # The evaluation workflow in micro-kinetic-ts reads this branch with a plain
+      # git clone, so no cross-repository PAT secret is needed anywhere.
+      - name: Publish predictions to the predictions branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          rm -rf publish-predictions
+          mkdir publish-predictions
+          cp results/predictions.csv publish-predictions/predictions.csv
+          cd publish-predictions
+          git init -q
+          git config user.name Lambertyan
+          git config user.email lambertyan@users.noreply.github.com
+          git checkout -q -b predictions
+          git add predictions.csv
+          git commit -q -m "predictions: ${SLICE_KEY} (${SYSTEM_NAME})"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push -q --force origin predictions
