@@ -28,7 +28,7 @@ jobs:
         id: dataset-cache
         with:
           path: dataset/
-          key: market-cb2-v1
+          key: market-cb2-v3
 
       # ── 2. Download dataset on cache miss ──
       - name: Download dataset from Google Drive
