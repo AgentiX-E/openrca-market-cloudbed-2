@@ -14,9 +14,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
-      SYSTEM: market
-      DATES: cloudbed-2
+      SYSTEM_NAME: Market
+      DATES: 2022_03_20,2022_03_21
       SLICE_KEY: market-cb2
+      TELEMETRY: dataset/Market/cloudbed-2/telemetry
+      QUERY: micro-kinetic-ts/scripts/fixtures/openrca/Market-cloudbed-2.query.csv
 
     steps:
       - uses: actions/checkout@v7
@@ -33,21 +35,22 @@ jobs:
         if: steps.dataset-cache.outputs.cache-hit != 'true'
         run: bash scripts/download-dataset.sh
 
-      # ── 3. Setup runtimes ──
+      # ── 3. Clone micro-kinetic-ts BEFORE any pnpm cache/setup ──
+      # The sibling repository has no pnpm-lock.yaml; asking setup-node for a
+      # pnpm cache here failed every run at this step (60/60, zero artifacts).
+      - name: Clone micro-kinetic-ts
+        run: git clone https://github.com/AgentiX-E/micro-kinetic-ts.git
+
+      # ── 4. Setup runtimes ──
       - uses: pnpm/action-setup@v6
         with:
           version: 10
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
-          cache: 'pnpm'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-
-      # ── 4. Clone micro-kinetic-ts ──
-      - name: Clone micro-kinetic-ts
-        run: git clone https://github.com/AgentiX-E/micro-kinetic-ts.git
 
       # ── 5. Build micro-kinetic-ts ──
       - name: Build micro-kinetic-ts
@@ -57,24 +60,29 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
 
-      # ── 6. Copy dataset ──
-      - name: Setup dataset for micro-kinetic-ts
+      # ── 6. Convert this shard's OpenRCA telemetry window ──
+      - name: Convert OpenRCA telemetry cases
         run: |
-          cd micro-kinetic-ts
-          cp -r ../dataset ./
+          python3 micro-kinetic-ts/scripts/openrca_convert.py \
+            --system "$SYSTEM_NAME" \
+            --telemetry "$TELEMETRY" \
+            --query "$QUERY" \
+            --out cases \
+            --dates "$DATES"
 
-      # ── 7. Run MicroKinetic TypeScript Agent ──
-      - name: Run MicroKinetic TypeScript Agent
-        env:
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      # ── 7. Run MicroKinetic TypeScript engine producer ──
+      - name: Run MicroKinetic TypeScript OpenRCA producer
         run: |
           cd micro-kinetic-ts
-          npx tsx benchmark/run-openrca-agent.ts --dataset Market/cloudbed-2
+          npx tsx benchmarks/src/run-openrca-agent.ts \
+            --cases ../cases \
+            --out ../results/predictions.csv \
+            --system "$SYSTEM_NAME"
 
       # ── 8. Upload predictions ──
       - name: Upload predictions artifact
         uses: actions/upload-artifact@v4
         with:
           name: predictions-micro-kinetic-ts-market-cb2
-          path: micro-kinetic-ts/results/*.csv
+          path: results/*.csv
           retention-days: 90
