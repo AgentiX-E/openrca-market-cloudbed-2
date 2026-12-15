@@ -2,6 +2,16 @@ name: Prediction — MicroKinetic TypeScript
 
 on:
   workflow_dispatch:
+    inputs:
+      llm_head:
+        description: 'Gated LLM head: off (deterministic control), reason, or full'
+        required: false
+        default: 'off'
+        type: choice
+        options:
+          - off
+          - reason
+          - full
   schedule:
     - cron: '0 8 * * 1'  # Weekly on Monday
 
@@ -72,19 +82,28 @@ jobs:
 
       # ── 7. Run MicroKinetic TypeScript engine producer ──
       - name: Run MicroKinetic TypeScript OpenRCA producer
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          LLM_HEAD: ${{ inputs.llm_head }}
         run: |
           cd micro-kinetic-ts
+          MODE="${LLM_HEAD:-off}"
+          echo "llm_head=${MODE}"
           npx tsx benchmarks/src/run-openrca-agent.ts \
             --cases ../cases \
             --out ../results/predictions.csv \
-            --system "$SYSTEM_NAME"
+            --system "$SYSTEM_NAME" \
+            --llm-head "$MODE" \
+            --llm-report "../results/llm-report-${SLICE_KEY}.jsonl"
 
       # ── 8. Upload predictions ──
       - name: Upload predictions artifact
         uses: actions/upload-artifact@v4
         with:
           name: predictions-micro-kinetic-ts-market-cb2
-          path: results/*.csv
+          path: |
+            results/*.csv
+            results/*.jsonl
           retention-days: 90
 
       # ── 9. Publish predictions on the public `predictions` branch ──
