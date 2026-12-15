@@ -9,7 +9,7 @@ on:
         default: 'off'
         type: choice
         options:
-          - off
+          - 'off'
           - reason
           - full
   schedule:
