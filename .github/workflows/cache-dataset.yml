@@ -49,8 +49,10 @@ jobs:
       # An Actions cache is scoped to the repository that wrote it, so a cache is
       # not a source another repository can read (finding 34). A release asset is:
       # it has a stable HTTPS URL and survives the 30-day cache expiry. The slice
-      # is archived, split below GitHub's 2 GiB per-asset ceiling, and described by
-      # manifest.json, which records the archive digest and every part's digest.
+      # is one `slice.tar.gz`; its size, digest and slice dates are written to
+      # manifest.json beside it. A slice above GitHub's 2 GB per-asset ceiling
+      # is refused here rather than uploaded split, because the consumer reads
+      # one archive per asset.
       - name: Package the slice for release
         if: always()
         run: |
@@ -58,7 +60,7 @@ jobs:
           test -d dataset
           tar -czf slice.tar.gz -C dataset .
           python3 - <<'PY'
-          import glob, hashlib, json, os
+          import hashlib, json, os
           def sha256(path):
               h = hashlib.sha256()
               with open(path, 'rb') as fh:
@@ -66,6 +68,9 @@ jobs:
                       h.update(chunk)
               return h.hexdigest()
           archive = 'slice.tar.gz'
+          size = os.path.getsize(archive)
+          if size > 2000000000:
+              raise SystemExit(f'{archive} is {size} bytes; above the 2 GB release asset ceiling')
           manifest = {
               'schema': 'rca-bench-shard-artifact/1',
               'sliceKey': os.environ['SLICE_KEY'],
@@ -74,30 +79,11 @@ jobs:
                   'name': archive,
                   'format': 'tar.gz',
                   'root': 'dataset/',
-                  'bytes': os.path.getsize(archive),
+                  'bytes': size,
                   'sha256': sha256(archive),
               },
-              'parts': [],
+              'parts': [{'name': archive, 'bytes': size, 'sha256': sha256(archive)}],
           }
-          json.dump(manifest, open('manifest.json', 'w'), indent=2)
-          PY
-          split -b 1900M -d -a 2 slice.tar.gz part-
-          rm slice.tar.gz
-          python3 - <<'PY'
-          import glob, hashlib, json, os
-          def sha256(path):
-              h = hashlib.sha256()
-              with open(path, 'rb') as fh:
-                  for chunk in iter(lambda: fh.read(1 << 20), b''):
-                      h.update(chunk)
-              return h.hexdigest()
-          manifest = json.load(open('manifest.json'))
-          manifest['parts'] = [
-              {'name': p, 'bytes': os.path.getsize(p), 'sha256': sha256(p)}
-              for p in sorted(glob.glob('part-*'))
-          ]
-          manifest['partCount'] = len(manifest['parts'])
-          manifest['archive']['partBytes'] = sum(p['bytes'] for p in manifest['parts'])
           json.dump(manifest, open('manifest.json', 'w'), indent=2)
           print(json.dumps(manifest, indent=2))
           PY
@@ -113,8 +99,9 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release delete "$TAG" --yes --cleanup-tag
           fi
-          gh release create "$TAG" --title "$SYSTEM $SLICE_KEY dataset artifact"             --notes "Dataset slice $SLICE_KEY for $SYSTEM, published as a release artifact so another repository can read it. Parts and digests are in manifest.json."
-          gh release upload "$TAG" manifest.json part-*
+          gh release create "$TAG" --title "$SYSTEM $SLICE_KEY dataset artifact" \
+            --notes "Dataset slice $SLICE_KEY for $SYSTEM, published as a release artifact so another repository can read it. Digest and size are in manifest.json."
+          gh release upload "$TAG" manifest.json slice.tar.gz
 
       # ── 5. Report ──
       - name: Report cache status
